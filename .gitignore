@@ -1,0 +1,6 @@
+# runtime audit trail (created in the target repo's cwd, never here)
+workbench/
+# backups / os cruft
+*.bak
+*.bak-*
+.DS_Store
