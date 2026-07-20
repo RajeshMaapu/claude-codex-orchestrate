@@ -1,207 +1,128 @@
 # claude-codex-orchestrate
 
-A Claude Code **skill** that turns Claude into a disciplined *orchestrator* and delegates every unit of real work — code edits, web searches, computer‑use — to the **OpenAI Codex CLI** running GPT‑5.6, while Claude plans, adversarially verifies, and synthesizes.
+**Make Claude the project manager and let OpenAI's Codex do all the typing.**
 
-Three brains, two phases, one hard gate:
+This is a skill (a plug-in workflow) for [Claude Code](https://claude.com/claude-code).
+Once installed, you get a `/orchestrate` command that splits work between two AIs:
 
-- **Coordinator — Claude (Fable‑5):** plans, merges the two architects' designs, writes task contracts, verifies results, synthesizes the answer. **Never edits code, browses, or drives the computer itself.**
-- **Consulting architect — GPT‑5.6 Sol @ Ultra:** a second, independent architect that critiques the plan in a **read‑only** sandbox.
-- **Executor — GPT‑5.6 Sol @ Extra‑High (Fast tier):** the hands. Every code change, search, and computer task runs here via `codex exec`.
+- **Claude** plans the work, gets a second opinion from an independent AI
+  architect, breaks the job into small task contracts, checks every result,
+  and reports back to you.
+- **OpenAI Codex CLI** (running on your ChatGPT subscription — not a metered
+  API key) does every actual code edit, web search, and computer task.
 
-Nothing with side effects happens until **you approve the plan**.
+Claude never touches your code directly. Codex never runs without a plan you
+approved. Nothing on your machine changes until you say yes.
 
-> This is a personal tooling project, published as‑is. The model names (“Fable‑5”, “GPT‑5.6 Sol”) reflect the author's local Claude Code + Codex setup; adapt the slugs in `scripts/` to your own environment.
+## Why you might want this
 
----
+- **Two independent AI architects review every plan before anything runs.**
+  Claude drafts a plan while a second model critiques the same request in a
+  read-only sandbox; Claude merges both views into one recommendation and
+  shows you where the two disagreed.
+- **You approve before anything happens.** The approval is bound to the exact
+  plan you saw — an edited or stale plan cannot reuse an old "yes".
+- **It runs on the Codex subscription you already pay for.** The scripts
+  actively strip `OPENAI_API_KEY` from every Codex run, so you are never
+  silently billed for API tokens. API billing is opt-in via one explicit
+  environment variable (`CODEX_USE_API_KEY=1`) — there is no fallback path.
+- **It fails safely.** If Codex can't do a task, that task is reported as
+  failed or unresolved. Claude does not quietly do the work itself — that
+  separation of duties is the whole point.
 
-## Hard rules (non‑negotiable, enforced in code)
+## Quick setup — point your coding agent at this repo
 
-These are invariants, not preferences. They are enforced by the workflow scripts and `scripts/codex_delegate.sh`, not just documented here.
+The fastest way: open Claude Code and paste this prompt:
 
-### 1. Codex runs on your **subscription** — it never falls back to an API key
+> Clone https://github.com/RajeshMaapu/claude-codex-orchestrate into
+> `~/.claude/skills/orchestrate`, make the shell scripts executable, run
+> `scripts/preflight.sh`, and tell me what (if anything) still needs to be
+> installed. Then confirm the `/orchestrate` command is available.
 
-- Delegations run through the **Codex CLI using your ChatGPT / Codex subscription** (`codex login`), **not** metered API calls.
-- `codex_delegate.sh` **actively unsets `OPENAI_API_KEY`** from Codex's environment for every run. So even if a key is present in your shell, **it is never used** and you are **never silently billed for API tokens**.
-- API billing is **opt‑in only**: it happens **exclusively** when you explicitly set `CODEX_USE_API_KEY=1`. There is no automatic fallback path to the API key — ever.
-- `preflight.sh` surfaces a clear `PREFLIGHT NOTE` when a key is present but being dropped, so the billing mode is never a surprise.
+Your agent will handle the rest, including telling you about the two
+prerequisites below if they're missing. Or install by hand:
 
-### 2. Claude coordinates; Codex executes — no exceptions
-
-- Claude (the coordinator) **never** edits code, runs a web search, or uses the computer directly.
-- Every code / search / computer / analysis task is delegated to Codex via `codex exec`. This holds **even when delegation fails** (see rule 3).
-
-### 3. Fail closed — never a silent Claude fallback
-
-- If `codex_delegate.sh` exits non‑zero, the task is marked `error` and the run stops for that task. Claude does **not** “helpfully” do the work itself.
-- If the executor lacks a capability a task needs (e.g. headless computer‑use can't reach the desktop), that surfaces to you as `unresolved` / `error` — again, no Claude fallback.
-- The **only** loud degradation: a failed *consult* (Phase A) drops to single‑architect planning (`status: awaiting-approval-degraded-no-consult`), because the consult is advisory and you still gate the plan.
-
-### 4. The approval gate is always on and is cryptographically bound
-
-- Every run **starts** with the consult phase and **stops** at a dual‑architect report. No file is modified until you explicitly approve **in the same session** — approval never carries over from a prior run, session, or file on disk.
-- Approval is bound to the plan by a token: Phase B recomputes a hash over the plan's subtask ids + goals + your original request and **refuses to run** unless the supplied `approval.token` matches. A stale or edited plan cannot ride an old approval.
-
-### 5. The consult is hard‑pinned read‑only
-
-- The Phase‑A architect runs `--role consult --type analysis` in a **read‑only** sandbox. The delegate ignores any `CODEX_SANDBOX` override for a consult — Phase A **cannot** write, whatever the environment says.
-
----
-
-## How it works
-
-```
-/orchestrate  ──►  Phase A: CONSULT  (scripts/consult_workflow.js)
-                     ├─ Claude (Fable‑max) drafts a plan  ─┐
-                     └─ Codex (Sol @ Ultra, read‑only)  ───┤  blind, in parallel
-                                                           ▼
-                            Claude MERGES → dual‑architect report + recommended plan
-                                                           ▼
-                              ⏸  HARD STOP — you approve / revise / reject
-                                                           ▼
-              Phase B: EXECUTE  (scripts/orchestrate_workflow.js)  — only after approval
-                 Intake ──► Execute ──► Verify ──► Synthesize
-                   │           │           │           │
-                   │           │           │           └─ Claude integrates verified results
-                   │           │           └─ Claude adversarially checks each result
-                   │           │              (accept / revise / split), re‑delegating with guidance
-                   │           └─ Codex (Sol @ xhigh, Fast) does the work; self‑iterates do→observe→fix
-                   └─ load approved plan; apply your revisions via Claude
+```sh
+git clone https://github.com/RajeshMaapu/claude-codex-orchestrate.git \
+  ~/.claude/skills/orchestrate
+chmod +x ~/.claude/skills/orchestrate/scripts/*.sh
 ```
 
-### Phase A — Consult (always first; changes nothing)
+**One-time prerequisites:**
 
-Two architects work **in parallel, blind to each other**. Claude drafts a plan of task‑contracts; a runner sends the *same* request to Codex (GPT‑5.6 Sol @ Ultra) in a read‑only sandbox. Claude then **merges** them into an agreement / disagreement table, adopts the best ideas from each, and produces **one recommended plan** plus an `approval_token`. Then it stops and asks you.
-
-### Phase B — Execute (only after your explicit approval)
-
-- **Intake** — loads the approved plan; if you approved *with revisions*, Claude applies them first, then sanitizes / de‑dupes subtask ids.
-- **Execute** — builds dependency **waves**: independent tasks fan out in parallel; a task whose prerequisite didn't pass is **blocked, not run**. Each task runs a bounded **do → verify loop** (default 3 rounds): Codex executes, Claude verifies, returning **accept / revise / split**. An oversized task is recursively **split** into 2–4 children.
-- **Verify** — the verifier is deliberately distrustful: it re‑runs the acceptance test commands itself and requires evidence in the transcript. Tasks marked `complex` are verified at maximum effort every round.
-- **Synthesize** — Claude integrates the verified results and never claims success for `unresolved` / `blocked` / `errored` work.
-
-### Routing
-
-| Work type | Model | Sandbox / how |
-|---|---|---|
-| Consulting architecture (Phase A) | GPT‑5.6 Sol @ **Ultra** | read‑only (`--role consult --type analysis`) |
-| Any code change | GPT‑5.6 Sol @ **xhigh**, Fast tier | workspace‑write + network (`--type code`) |
-| Web / search | GPT‑5.6 Sol @ **xhigh**, Fast tier | network on (`--type search`, browser plugin) |
-| Computer use | GPT‑5.6 Sol @ **xhigh**, Fast tier | full‑access (`--type computer`, computer‑use plugin) |
-| Read‑only investigation | GPT‑5.6 Sol @ **xhigh**, Fast tier | read‑only (`--type analysis`) |
-| Plan · merge · verify · synthesize | Claude (Fable‑5, effort `max`) | the Workflow runtime |
-
-The executor pins the **Fast** service tier (`service_tier=priority`, ~1.5× speed) explicitly, so the skill's speed doesn't depend on your global `config.toml`.
-
----
-
-## Repository layout
-
-```
-SKILL.md                        The spec Claude loads on /orchestrate (the source of truth)
-scripts/
-  consult_workflow.js           Phase A — dual‑architect consult (produces the report + token)
-  orchestrate_workflow.js       Phase B — executes a user‑approved plan (Intake→Execute→Verify→Synthesize)
-  codex_delegate.sh             The bridge: hands one task contract to `codex exec`; enforces billing + sandbox
-  preflight.sh                  Verifies the Codex side (binary, code‑mode host, login, model, plugins)
-  computer_check.sh             Readiness gate for computer‑use delegations
-  archive_workbench.sh          Rotates the per‑run audit trail
-references/
-  routing.md                    Full routing matrix, escalation, iterate spec, codex flags, caveats
-  task-contract.md              The task‑contract format (type + domain + Output) + worked example
-  architecture-mapping.md       How Agent‑API concepts map onto the Workflow runtime
-```
-
----
-
-## Requirements
-
-- **Claude Code** with the **Workflow tool** and access to the **`fable` model** (with credits). The coordinator, merge, verification, and synthesis steps are pinned to Fable regardless of your main‑loop model.
-- **OpenAI Codex CLI**, logged in via a **ChatGPT / Codex subscription** that includes GPT‑5.6.
-  - GPT‑5.6 models are `code_mode_only` and require the sibling **`codex-code-mode-host`** binary next to `codex`. The Homebrew cask omits it; install the full CLI:
-    ```
-    curl -fsSL https://chatgpt.com/codex/install.sh | sh
-    ```
-  - Log in:  `codex login`
-  - For `--type search` / `--type computer`, enable the Codex **browser** and **computer‑use** plugins in `~/.codex/config.toml`.
-- macOS (developed against stock `bash 3.2`; the shell scripts avoid bash‑4 features). Computer‑use requires a live, unlocked GUI session.
-
----
-
-## Setup
-
-1. **Clone into your Claude skills directory** so Claude can discover it:
+1. [Claude Code](https://claude.com/claude-code) installed.
+2. The [OpenAI Codex CLI](https://github.com/openai/codex), installed with its
+   full installer (the Homebrew cask omits a required helper binary):
+   ```sh
+   curl -fsSL https://chatgpt.com/codex/install.sh | sh
+   codex login   # log in with your ChatGPT account
    ```
-   git clone https://github.com/RajeshMaapu/claude-codex-orchestrate.git ~/.claude/skills/orchestrate
-   chmod +x ~/.claude/skills/orchestrate/scripts/*.sh
-   ```
-   > `SKILL.md` and the two workflow scripts reference an **absolute** skill path. If you install somewhere other than `~/.claude/skills/orchestrate`, update the `SKILL_DIR` / `skillDir` references in `SKILL.md`, `scripts/orchestrate_workflow.js`, and `scripts/consult_workflow.js` to match.
-
-2. **Run preflight** to verify the Codex side:
-   ```
+3. Health check — run:
+   ```sh
    bash ~/.claude/skills/orchestrate/scripts/preflight.sh
    ```
-   It checks that `codex` is on PATH, the `codex-code-mode-host` binary is present, you're logged in, the model slugs resolve, the Fast (`priority`) tier exists, and warns if the browser / computer‑use plugins are missing. Fix anything it reports as `PREFLIGHT FAIL` before continuing.
+   It tells you exactly what's missing, if anything.
 
-3. **Run Claude Code on Fable** (`/model`) so the coordinating thread itself is Fable.
+Two small notes:
 
----
+- **Install location matters.** The skill references its own absolute path. If
+  you install anywhere other than `~/.claude/skills/orchestrate`, ask your
+  agent to update the `SKILL_DIR` / `skillDir` references in `SKILL.md` and the
+  two workflow scripts.
+- **Model names.** The scripts use the author's local model slugs ("Fable-5"
+  for Claude, "gpt-5.6-sol" for Codex). If your setup exposes different names,
+  ask your agent to adjust the slugs in `scripts/codex_delegate.sh` and
+  `scripts/preflight.sh` — a small mechanical change.
 
-## Usage
+## How you use it
 
-Invoke it from Claude Code:
+1. In any project, type `/orchestrate` followed by what you want built or
+   investigated.
+2. Claude returns a **dual-architect report**: the plan, an agreement /
+   disagreement table between the two AIs, and one recommendation.
+   **Nothing has run yet.**
+3. Say "approved" — or approve with changes, or reject.
+4. Codex executes each task (independent tasks in parallel); Claude
+   adversarially verifies every result, re-delegating or splitting tasks that
+   come back wrong; then you get a final synthesis.
 
-```
-/orchestrate <your request>
-```
+Every run leaves a full audit trail in a `workbench/` folder inside your
+project: the plan, every task contract, and every Codex transcript. To start
+the next run clean without losing history:
+`bash ~/.claude/skills/orchestrate/scripts/archive_workbench.sh <project-dir>`
 
-or ask Claude to “orchestrate this”, “route this to Codex”, “delegate the coding to Codex”, etc.
+## What each file does
 
-What happens:
+| File | What it is |
+|---|---|
+| **`SKILL.md`** | **The main file.** The instructions Claude loads when you invoke `/orchestrate` — the entire workflow, both phases, and every enforced rule are defined here. Start reading here. |
+| `scripts/preflight.sh` | One-shot health check: is Codex installed, logged in, are the right models, tier, and plugins available? Run this first. |
+| `scripts/consult_workflow.js` | Phase 1 ("plan"): runs the two architects in parallel, blind to each other, and merges their designs into the report you approve. Changes nothing on disk. |
+| `scripts/orchestrate_workflow.js` | Phase 2 ("execute"): runs only after your approval token checks out; farms tasks out to Codex in dependency order and has Claude verify each result before accepting it. |
+| `scripts/codex_delegate.sh` | The bridge to Codex. Launches each task with the right model, effort, sandbox (read-only for analysis, write for code), and the billing guard that strips your API key. |
+| `scripts/archive_workbench.sh` | Housekeeping: moves a previous run's `workbench/` audit trail aside (timestamped). Nothing is deleted. |
+| `scripts/computer_check.sh` | Optional readiness check for tasks that need Codex's browser / computer-use plugins. |
+| `references/routing.md` | Detail doc: which kind of task routes to which model and sandbox, and why those rules never bend. |
+| `references/task-contract.md` | Detail doc: the format of the small task contracts Claude writes for Codex, with a worked example. |
+| `references/architecture-mapping.md` | Detail doc: how the pieces map onto Claude Code's agent and workflow machinery. For the curious. |
+| `LICENSE` | MIT. Use it, fork it, adapt it. |
+| `.gitignore` | Keeps local backup files out of the repo. |
 
-1. **Consult** runs. Claude relays the **dual‑architect report** and stops.
-2. **You approve** — as‑is, with revisions (Claude captures your exact words), or reject.
-3. **Execute** runs only on approval. Codex does the work; Claude verifies and synthesizes. You see condensed start / end / blocking events via `/workflows`.
-4. Claude relays the final synthesis and calls out anything `unresolved` / `blocked` / `errored`.
+Power users: the delegate script honors a handful of environment overrides
+(model slugs, effort, service tier, sandbox) — they're documented at the top of
+`scripts/codex_delegate.sh` and in `SKILL.md`, and the script warns loudly
+whenever you deviate from the defaults.
 
-### Audit trail
+## The safety rules, in one breath
 
-Each run writes to `<cwd>/workbench/`:
-
-```
-workbench/plan/plan.json, consult-report.md     the plan + dual‑architect report
-workbench/tasks/<id>.md                          each task contract, verbatim
-workbench/results/<id>-summary.md, <id>-summary.log   Codex's summary + full transcript
-```
-
-Leave it — it's the audit trail. To start the next run clean while preserving history:
-```
-bash ~/.claude/skills/orchestrate/scripts/archive_workbench.sh <cwd>
-```
-
----
-
-## Configuration (environment overrides)
-
-Defaults match the spec; override only for experiments (the delegate warns loudly when you deviate).
-
-| Variable | Default | Effect |
-|---|---|---|
-| `CODEX_USE_API_KEY` | `0` | `1` = bill via `OPENAI_API_KEY` (metered API) instead of the subscription. **The only way to use the API key.** |
-| `CODEX_MODEL` / `CODEX_CONSULT_MODEL` | `gpt-5.6-sol` | Executor / consult model slug |
-| `CODEX_EFFORT` / `CODEX_CONSULT_EFFORT` | `xhigh` / `ultra` | Reasoning effort |
-| `CODEX_SERVICE_TIER` | `priority` | Executor service tier (`priority` = Fast) |
-| `CODEX_BIN` | auto‑resolved | Path to the `codex` binary (prefers a complete `~/.local/bin` install) |
-| `CODEX_CODE_NETWORK` | `1` | Network access for `--type code` tasks |
-| `CODEX_SANDBOX` | per‑type default | Override the sandbox (ignored for consult, which is pinned read‑only) |
-
----
-
-## Safety model in one line
-
-**Claude is the judgment layer that plans and checks; Codex is the muscle that acts; you are the gate between thinking and doing.** Every failure path routes to *surface it to the user* — never to *quietly let Claude do it instead* — and every delegation runs on your subscription, never a hidden API bill.
-
----
+Claude plans but never edits; Codex executes but never self-approves; you gate
+every plan in the same session you saw it; failures stop loudly instead of
+silently falling back; consults are hard-pinned read-only; and your OpenAI API
+key is never used — Codex always runs on your login session. The long-form,
+enforced-in-code version of these guarantees lives in `SKILL.md`.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Provided as‑is; not affiliated with Anthropic or OpenAI. “Claude” and “Codex” are the respective companies' products; this project only orchestrates their CLIs.
+MIT — see [LICENSE](LICENSE). A personal tooling project, provided as-is; not
+affiliated with Anthropic or OpenAI. "Claude" and "Codex" are the respective
+companies' products; this project only orchestrates their CLIs.
