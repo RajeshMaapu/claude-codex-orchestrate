@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Delegate one task contract to a Codex GPT-5.6 model via `codex exec`.
-# Fable writes the contract; this wrapper hands it to codex and captures the final summary
+# Opus writes the contract; this wrapper hands it to codex and captures the final summary
 # (-o) plus the full transcript (.log). codex runs its own do->observe->fix loop; this does not.
 #
 # Roles (model/effort/service-tier defaults per the orchestrate spec):
@@ -10,7 +10,7 @@
 # usage"). Pinned explicitly so the skill does not silently depend on the global config.toml tier.
 #
 # Usage:
-#   codex_delegate.sh --id ID --type code|search|computer|analysis \
+#   codex_delegate.sh --id ID --type code|browser|search|computer|analysis \
 #       --contract PATH --cwd DIR --out SUMMARY_PATH \
 #       [--role executor|consult] [--model MODEL] [--effort EFFORT] [--tier TIER] [--schema SCHEMA_JSON]
 #
@@ -108,10 +108,19 @@ case "$TYPE" in
   analysis) SANDBOX="${CODEX_SANDBOX:-read-only}";;
   search)   SANDBOX="${CODEX_SANDBOX:-workspace-write}"
             EXTRA+=(-c 'sandbox_workspace_write.network_access=true');;
+  browser)  # Code task that must drive a REAL headless browser (Playwright/Puppeteer).
+            # macOS seatbelt (workspace-write) denies Chromium's Mach ports, so a
+            # browser launch dies with "Target page, context or browser has been
+            # closed" / "Permission denied (1100)". Full access is required for the
+            # executor to launch Chromium AND inspect live DOM/elements itself,
+            # instead of fixing UI blind and handing verification back to the
+            # orchestrator. Explicit opt-in: `code` stays sandboxed by default.
+            SANDBOX="${CODEX_SANDBOX:-danger-full-access}"
+            [[ "$CODE_NETWORK" == "1" ]] && EXTRA+=(-c 'sandbox_workspace_write.network_access=true');;
   computer) SANDBOX="${CODEX_SANDBOX:-danger-full-access}"
             EXTRA+=(--dangerously-bypass-hook-trust)
             "$(dirname "$0")/computer_check.sh" || exit 3 ;;
-  *) echo "unknown --type: $TYPE (expected: code|search|computer|analysis)" >&2; exit 2;;
+  *) echo "unknown --type: $TYPE (expected: code|browser|search|computer|analysis)" >&2; exit 2;;
 esac
 
 [[ -n "$SCHEMA" ]] && EXTRA+=(--output-schema "$SCHEMA")
@@ -128,7 +137,7 @@ if [[ "$ROLE" == "consult" ]]; then
   read -r -d '' ITERATE <<'EOF' || true
 
 --- CONSULTING-ARCHITECT CONTRACT ---
-You are a consulting architect working under a Fable-5 orchestrator, in a READ-ONLY sandbox.
+You are a consulting architect working under an Opus-5 orchestrator, in a READ-ONLY sandbox.
 Explore the codebase as deeply as you need, but do NOT modify anything. Produce your OWN
 independent architecture analysis and implementation plan for the request above: your reasoning,
 your proposed task breakdown (concrete files, ordering, risks), innovations or simpler approaches
@@ -140,7 +149,7 @@ else
   read -r -d '' ITERATE <<'EOF' || true
 
 --- EXECUTION CONTRACT ---
-You are the executor working under a Fable-5 orchestrator. Work autonomously; never ask for
+You are the executor working under an Opus-5 orchestrator. Work autonomously; never ask for
 confirmation. Iterate: make a change, run the acceptance Test Commands above, read the output,
 fix, and rerun -- repeat until every Acceptance Criterion passes (green). Stay strictly inside the
 Scope; touch nothing marked out of scope. If a required capability is unavailable to you, say so
